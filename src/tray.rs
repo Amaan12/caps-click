@@ -208,7 +208,7 @@ pub fn show_context_menu(hwnd: HWND) {
                 TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON,
                 pt.x,
                 pt.y,
-                0,
+                Some(0),
                 hwnd,
                 None,
             );
