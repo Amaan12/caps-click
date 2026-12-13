@@ -35,11 +35,12 @@ To uninstall:
 
 Right-click the tray icon (or double-click it) to:
 - Rebind any of the three keys in **Settings...**
+- Toggle **Scroll tick sends Space input (global)** in **Settings...** — intercepts vertical mouse wheel ticks (`WM_MOUSEWHEEL`) and sends a `Space` key press instead of scrolling (useful for browser/FPS games like Krunker where wheel-jump triggers background scrolling). Works independently of Caps Lock (and respects **Pause**).
 - Toggle **Run at Startup**
 - **Pause / Resume**
 - **Exit**
 
-Key bindings are saved in `%APPDATA%\CapsClick\config.ini`.
+Key bindings and settings (`scroll_to_space`) are saved in `%APPDATA%\CapsClick\config.ini`.
 
 ---
 
