@@ -15,7 +15,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::config::{save_config, vk_label, KeyBindings};
 use crate::hook::release_all_held;
-use crate::state::{with_state, with_state_mut, WM_APP_KEY_CAPTURED, WM_APP_REFRESH_TRAY};
+use crate::state::{
+    with_state, with_state_mut, WM_APP_EXIT, WM_APP_KEY_CAPTURED, WM_APP_REFRESH_TRAY,
+};
 
 const SETTINGS_CLASS: PCWSTR = w!("CapsClickSettingsWindow");
 
@@ -25,6 +27,7 @@ const ID_BTN_RIGHT: usize = 203;
 const ID_BTN_RESET: usize = 204;
 const ID_BTN_CLOSE: usize = 205;
 const ID_CHK_SCROLL_SPACE: usize = 206;
+const ID_BTN_QUIT: usize = 207;
 
 const BS_AUTOCHECKBOX: u32 = 0x0003;
 const BM_GETCHECK: u32 = 0x00F0;
@@ -249,9 +252,21 @@ unsafe extern "system" fn settings_wnd_proc(
                 WS_TABSTOP,
                 16,
                 194,
-                125,
+                122,
                 26,
                 ID_BTN_RESET,
+                font_wparam,
+            );
+            let _ = create_child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Quit App"),
+                WS_TABSTOP,
+                146,
+                194,
+                76,
+                26,
+                ID_BTN_QUIT,
                 font_wparam,
             );
             let _ = create_child(
@@ -321,6 +336,14 @@ unsafe extern "system" fn settings_wnd_proc(
                             WPARAM(0),
                             LPARAM(0),
                         );
+                    }
+                }
+                ID_BTN_QUIT => {
+                    release_all_held();
+                    let main_hwnd = with_state(|st| st.main_hwnd);
+                    let _ = DestroyWindow(hwnd);
+                    if !main_hwnd.0.is_null() {
+                        let _ = PostMessageW(Some(main_hwnd), WM_APP_EXIT, WPARAM(0), LPARAM(0));
                     }
                 }
                 ID_BTN_CLOSE => {

@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
-    KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN,
-    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN,
-    MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, VK_CAPITAL, VK_ESCAPE, VK_SPACE,
+    MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+    MOUSEINPUT, MOUSE_EVENT_FLAGS, VK_CAPITAL, VK_ESCAPE, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT,
@@ -17,6 +17,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::state::{with_state, with_state_mut, WM_APP_KEY_CAPTURED, WM_APP_REFRESH_TRAY};
+
+const CAPSCLICK_EXTRA_INFO: usize = 0x4341_5053;
 
 const BUTTON_DOWN_FLAGS: [MOUSE_EVENT_FLAGS; 3] = [
     MOUSEEVENTF_LEFTDOWN,
@@ -31,7 +33,7 @@ const BUTTON_UP_FLAGS: [MOUSE_EVENT_FLAGS; 3] = [
 ];
 
 pub fn is_caps_lock_on() -> bool {
-    unsafe { (GetKeyState(VK_CAPITAL.0 as i32) & 1) != 0 }
+    with_state(|st| st.caps_on)
 }
 
 fn send_mouse_flag(flags: MOUSE_EVENT_FLAGS) {
@@ -44,7 +46,7 @@ fn send_mouse_flag(flags: MOUSE_EVENT_FLAGS) {
                 mouseData: 0,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: CAPSCLICK_EXTRA_INFO,
             },
         },
     };
@@ -114,7 +116,7 @@ fn send_space_key(key_up: bool) {
                 wScan: scan,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: CAPSCLICK_EXTRA_INFO,
             },
         },
     };
@@ -186,7 +188,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
     }
 
     let kb = &*(l_param.0 as *const KBDLLHOOKSTRUCT);
-    if (kb.flags.0 & LLKHF_INJECTED.0) != 0 {
+    if kb.dwExtraInfo == CAPSCLICK_EXTRA_INFO {
         return CallNextHookEx(None, n_code, w_param, l_param);
     }
 
@@ -194,6 +196,33 @@ unsafe extern "system" fn low_level_keyboard_proc(
     let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
     let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
     let vk = kb.vkCode;
+
+    // Track Caps Lock toggle state directly in the LL hook (GetKeyState goes stale in background threads).
+    if vk == VK_CAPITAL.0 as u32 {
+        let changed = with_state_mut(|st| {
+            if is_down {
+                if !st.caps_key_down {
+                    st.caps_key_down = true;
+                    st.caps_on = !st.caps_on;
+                    return true;
+                }
+            } else if is_up {
+                st.caps_key_down = false;
+            }
+            false
+        });
+        if changed {
+            let hwnd = with_state(|st| st.main_hwnd);
+            if !hwnd.0.is_null() {
+                let _ = PostMessageW(Some(hwnd), WM_APP_REFRESH_TRAY, WPARAM(0), LPARAM(0));
+            }
+        }
+        return CallNextHookEx(None, n_code, w_param, l_param);
+    }
+
+    if (kb.flags.0 & LLKHF_INJECTED.0) != 0 {
+        return CallNextHookEx(None, n_code, w_param, l_param);
+    }
 
     // Key capture mode when the Settings window is waiting for a new key bind.
     enum CaptureAction {
@@ -209,9 +238,6 @@ unsafe extern "system" fn low_level_keyboard_proc(
         }
         if let Some(slot) = st.capturing_slot {
             if is_down {
-                if vk == VK_CAPITAL.0 as u32 {
-                    return CaptureAction::None;
-                }
                 st.capturing_slot = None;
                 st.suppress_up_vk = Some(vk);
                 if let Some(target) = st.settings_hwnd {
@@ -242,15 +268,6 @@ unsafe extern "system" fn low_level_keyboard_proc(
         CaptureAction::None => {}
     }
 
-    // Refresh tray icon/tooltip whenever Caps Lock is toggled.
-    if vk == VK_CAPITAL.0 as u32 {
-        let hwnd = with_state(|st| st.main_hwnd);
-        if !hwnd.0.is_null() {
-            let _ = PostMessageW(Some(hwnd), WM_APP_REFRESH_TRAY, WPARAM(0), LPARAM(0));
-        }
-        return CallNextHookEx(None, n_code, w_param, l_param);
-    }
-
     // Do not intercept keys while Settings is open.
     if with_state(|st| st.settings_hwnd.is_some()) {
         return CallNextHookEx(None, n_code, w_param, l_param);
@@ -261,8 +278,6 @@ unsafe extern "system" fn low_level_keyboard_proc(
         SwallowOnly,
         SendAndSwallow(MOUSE_EVENT_FLAGS),
     }
-
-    let caps_on = is_caps_lock_on();
 
     let action = with_state_mut(|st| {
         let Some(slot) = st.bindings.as_array().iter().position(|&b| b == vk) else {
@@ -278,7 +293,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         }
 
         if is_down {
-            if !st.paused && caps_on {
+            if !st.paused && st.caps_on {
                 if !st.held[slot] {
                     st.held[slot] = true;
                     return HookAction::SendAndSwallow(BUTTON_DOWN_FLAGS[slot]);

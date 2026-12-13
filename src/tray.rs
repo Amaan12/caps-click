@@ -8,8 +8,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
     LoadIconW, PostMessageW, SetForegroundWindow, TrackPopupMenu, HICON, HMENU, ICONINFO,
-    IDI_APPLICATION, MENU_ITEM_FLAGS, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
-    MF_UNCHECKED, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_NULL,
+    IDI_APPLICATION, MENU_ITEM_FLAGS, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_NULL,
 };
 
 use crate::config::vk_label;
@@ -21,6 +21,7 @@ pub const IDM_SETTINGS: usize = 1001;
 pub const IDM_STARTUP: usize = 1002;
 pub const IDM_PAUSE: usize = 1003;
 pub const IDM_EXIT: usize = 1004;
+pub const IDM_SYNC_CAPS: usize = 1005;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TrayVisual {
@@ -157,7 +158,7 @@ impl Drop for TrayManager {
     }
 }
 
-pub fn show_context_menu(hwnd: HWND) {
+pub fn show_context_menu(hwnd: HWND) -> Option<usize> {
     let (paused, bindings) = with_state(|st| (st.paused, st.bindings));
     let caps = is_caps_lock_on();
     let startup = is_startup_enabled();
@@ -172,14 +173,14 @@ pub fn show_context_menu(hwnd: HWND) {
         format!("Status: Paused{scroll_suffix}")
     } else if caps {
         format!(
-            "Click Mode: ON ({} / {} / {}){scroll_suffix}",
+            "Click Mode: ON ({} / {} / {}){scroll_suffix} [Flip Sync]",
             vk_label(bindings.left),
             vk_label(bindings.middle),
             vk_label(bindings.right)
         )
     } else {
         format!(
-            "Click Mode: OFF ({} / {} / {}){scroll_suffix}",
+            "Click Mode: OFF ({} / {} / {}){scroll_suffix} [Flip Sync]",
             vk_label(bindings.left),
             vk_label(bindings.middle),
             vk_label(bindings.right)
@@ -188,10 +189,10 @@ pub fn show_context_menu(hwnd: HWND) {
 
     unsafe {
         let Ok(hmenu) = CreatePopupMenu() else {
-            return;
+            return None;
         };
 
-        append_str(hmenu, MF_STRING | MF_GRAYED, 0, &status_text);
+        append_str(hmenu, MF_STRING, IDM_SYNC_CAPS, &status_text);
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETTINGS, w!("Settings..."));
 
@@ -212,12 +213,13 @@ pub fn show_context_menu(hwnd: HWND) {
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXIT, w!("Exit"));
 
+        let mut selected = None;
         let mut pt = POINT::default();
         if GetCursorPos(&mut pt).is_ok() {
             let _ = SetForegroundWindow(hwnd);
-            let _ = TrackPopupMenu(
+            let res = TrackPopupMenu(
                 hmenu,
-                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON,
+                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
                 pt.x,
                 pt.y,
                 Some(0),
@@ -225,9 +227,13 @@ pub fn show_context_menu(hwnd: HWND) {
                 None,
             );
             let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+            if res.0 > 0 {
+                selected = Some(res.0 as usize);
+            }
         }
 
         let _ = DestroyMenu(hmenu);
+        selected
     }
 }
 
