@@ -24,11 +24,19 @@ const ID_BTN_MIDDLE: usize = 202;
 const ID_BTN_RIGHT: usize = 203;
 const ID_BTN_RESET: usize = 204;
 const ID_BTN_CLOSE: usize = 205;
+const ID_CHK_SCROLL_SPACE: usize = 206;
+
+const BS_AUTOCHECKBOX: u32 = 0x0003;
+const BM_GETCHECK: u32 = 0x00F0;
+const BM_SETCHECK: u32 = 0x00F1;
+const BST_UNCHECKED: usize = 0;
+const BST_CHECKED: usize = 1;
 
 static REGISTER_SETTINGS_CLASS: Once = Once::new();
 
 thread_local! {
     static BTN_HWNDS: RefCell<[HWND; 3]> = RefCell::new([HWND::default(); 3]);
+    static CHK_SCROLL_HWND: RefCell<HWND> = RefCell::new(HWND::default());
 }
 
 pub fn open_settings_window() {
@@ -62,7 +70,7 @@ pub fn open_settings_window() {
         });
 
         let win_w = 340;
-        let win_h = 240;
+        let win_h = 274;
         let screen_w = GetSystemMetrics(SM_CXSCREEN);
         let screen_h = GetSystemMetrics(SM_CYSCREEN);
         let x = (screen_w - win_w) / 2;
@@ -112,6 +120,16 @@ unsafe fn refresh_buttons() {
         };
         let wide: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
         let _ = SetWindowTextW(btn, PCWSTR(wide.as_ptr()));
+    }
+
+    let chk = CHK_SCROLL_HWND.with(|c| *c.borrow());
+    if !chk.0.is_null() {
+        let state = if bindings.scroll_to_space {
+            BST_CHECKED
+        } else {
+            BST_UNCHECKED
+        };
+        let _ = SendMessageW(chk, BM_SETCHECK, Some(WPARAM(state)), Some(LPARAM(0)));
     }
 }
 
@@ -209,13 +227,28 @@ unsafe extern "system" fn settings_wnd_proc(
             }
             BTN_HWNDS.with(|b| *b.borrow_mut() = created_btns);
 
+            let chk_hwnd = create_child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Scroll tick sends Space input (global)"),
+                WINDOW_STYLE(BS_AUTOCHECKBOX) | WS_TABSTOP,
+                16,
+                156,
+                294,
+                22,
+                ID_CHK_SCROLL_SPACE,
+                font_wparam,
+            )
+            .unwrap_or_default();
+            CHK_SCROLL_HWND.with(|c| *c.borrow_mut() = chk_hwnd);
+
             let _ = create_child(
                 hwnd,
                 w!("BUTTON"),
                 w!("Reset (S / D / F)"),
                 WS_TABSTOP,
                 16,
-                162,
+                194,
                 125,
                 26,
                 ID_BTN_RESET,
@@ -227,7 +260,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 w!("Close"),
                 WS_TABSTOP,
                 230,
-                162,
+                194,
                 80,
                 26,
                 ID_BTN_CLOSE,
@@ -250,6 +283,28 @@ unsafe extern "system" fn settings_wnd_proc(
                 ID_BTN_RIGHT => {
                     with_state_mut(|st| st.capturing_slot = Some(2));
                     refresh_buttons();
+                }
+                ID_CHK_SCROLL_SPACE => {
+                    let chk = CHK_SCROLL_HWND.with(|c| *c.borrow());
+                    let checked = if !chk.0.is_null() {
+                        SendMessageW(chk, BM_GETCHECK, Some(WPARAM(0)), Some(LPARAM(0))).0 as usize
+                            == BST_CHECKED
+                    } else {
+                        false
+                    };
+                    let main_hwnd = with_state_mut(|st| {
+                        st.bindings.scroll_to_space = checked;
+                        save_config(&st.bindings);
+                        st.main_hwnd
+                    });
+                    if !main_hwnd.0.is_null() {
+                        let _ = PostMessageW(
+                            Some(main_hwnd),
+                            WM_APP_REFRESH_TRAY,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
                 }
                 ID_BTN_RESET => {
                     let main_hwnd = with_state_mut(|st| {
@@ -302,6 +357,7 @@ unsafe extern "system" fn settings_wnd_proc(
         }
         WM_DESTROY => {
             BTN_HWNDS.with(|b| *b.borrow_mut() = [HWND::default(); 3]);
+            CHK_SCROLL_HWND.with(|c| *c.borrow_mut() = HWND::default());
             with_state_mut(|st| {
                 st.capturing_slot = None;
                 st.settings_hwnd = None;

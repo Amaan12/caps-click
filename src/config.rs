@@ -1,12 +1,13 @@
 use std::fs;
 use std::path::PathBuf;
 
-/// Virtual-key codes for Left, Middle, and Right mouse button emulation.
+/// Virtual-key codes for Left, Middle, and Right mouse button emulation, plus extra options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyBindings {
     pub left: u32,
     pub middle: u32,
     pub right: u32,
+    pub scroll_to_space: bool,
 }
 
 impl Default for KeyBindings {
@@ -15,6 +16,7 @@ impl Default for KeyBindings {
             left: 0x53,   // 'S'
             middle: 0x44, // 'D'
             right: 0x46,  // 'F'
+            scroll_to_space: false,
         }
     }
 }
@@ -59,6 +61,10 @@ pub fn load_config() -> KeyBindings {
         };
         let key = k.trim();
         let val = v.trim();
+        if key == "scroll_to_space" {
+            cfg.scroll_to_space = matches!(val.to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+            continue;
+        }
         let parsed = if let Some(hex) = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")) {
             u32::from_str_radix(hex, 16).ok()
         } else {
@@ -84,8 +90,8 @@ pub fn save_config(cfg: &KeyBindings) {
         let _ = fs::create_dir_all(parent);
     }
     let body = format!(
-        "# CapsClick configuration (Win32 Virtual-Key codes)\r\nleft=0x{:02X}\r\nmiddle=0x{:02X}\r\nright=0x{:02X}\r\n",
-        cfg.left, cfg.middle, cfg.right
+        "# CapsClick configuration (Win32 Virtual-Key codes)\r\nleft=0x{:02X}\r\nmiddle=0x{:02X}\r\nright=0x{:02X}\r\nscroll_to_space={}\r\n",
+        cfg.left, cfg.middle, cfg.right, cfg.scroll_to_space
     );
     let _ = fs::write(path, body);
 }

@@ -95,17 +95,23 @@ impl TrayManager {
             vk_label(bindings.right)
         );
 
+        let scroll_suffix = if bindings.scroll_to_space {
+            " + Scroll->Space"
+        } else {
+            ""
+        };
+
         if paused {
-            (TrayVisual::Paused, format!("CapsClick (Paused) - {keys}"))
+            (TrayVisual::Paused, format!("CapsClick (Paused) - {keys}{scroll_suffix}"))
         } else if caps {
             (
                 TrayVisual::Active,
-                format!("CapsClick: ON ({keys} -> L/M/R)"),
+                format!("CapsClick: ON ({keys} -> L/M/R){scroll_suffix}"),
             )
         } else {
             (
                 TrayVisual::Off,
-                format!("CapsClick: Standby (Caps OFF) - {keys}"),
+                format!("CapsClick: Standby (Caps OFF) - {keys}{scroll_suffix}"),
             )
         }
     }
@@ -156,18 +162,24 @@ pub fn show_context_menu(hwnd: HWND) {
     let caps = is_caps_lock_on();
     let startup = is_startup_enabled();
 
+    let scroll_suffix = if bindings.scroll_to_space {
+        " | Scroll->Space: ON"
+    } else {
+        ""
+    };
+
     let status_text = if paused {
-        "Status: Paused".to_string()
+        format!("Status: Paused{scroll_suffix}")
     } else if caps {
         format!(
-            "Click Mode: ON ({} / {} / {})",
+            "Click Mode: ON ({} / {} / {}){scroll_suffix}",
             vk_label(bindings.left),
             vk_label(bindings.middle),
             vk_label(bindings.right)
         )
     } else {
         format!(
-            "Click Mode: OFF ({} / {} / {})",
+            "Click Mode: OFF ({} / {} / {}){scroll_suffix}",
             vk_label(bindings.left),
             vk_label(bindings.middle),
             vk_label(bindings.right)
